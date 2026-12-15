@@ -151,14 +151,14 @@ document.addEventListener('visibilitychange',()=>{if(!lock&&document.visibilityS
 $('start').onclick=()=>{
   if(!('geolocation' in navigator)){$('status').textContent='This browser has no GPS access.';return}
   if(watchId!=null)navigator.geolocation.clearWatch(watchId);
-  $('status').textContent='Waiting for a GPS fix… (can take 1–3 minutes at altitude; keep the phone near the window)';
+  $('status').textContent='Waiting for a GPS fix… Hold the phone flat against the window for 1–3 minutes. If you pick your flight below, the app uses the plane\'s own position while GPS is weak.';
   watchId=navigator.geolocation.watchPosition(onFix,err=>{
     $('status').textContent=err.code===1?'Location permission denied. Allow location for this site in your phone settings, then tap Start GPS again.':'No GPS fix yet ('+err.message+'). Still trying — move closer to the window.';
   },{enableHighAccuracy:true,maximumAge:0,timeout:120000});
   $('start').textContent='GPS on';
 };
-let lastGps=0;
-function onFix(p){const c=p.coords;lastGps=Date.now();applyPos([c.latitude,c.longitude],p.timestamp,c.speed,c.heading,c.altitude,c.accuracy,'gps')}
+let lastGps=0,lastGpsAcc=1e9;
+function onFix(p){const c=p.coords;lastGps=Date.now();lastGpsAcc=c.accuracy||1e9;if(trkHex&&lastAdsb&&Date.now()-lastAdsb<30000&&lastGpsAcc>500)return;applyPos([c.latitude,c.longitude],p.timestamp,c.speed,c.heading,c.altitude,c.accuracy,'gps')}
 function applyPos(pt,t,spd,hdg,alt,acc,src){
   const c={altitude:alt};
   if((spd==null||isNaN(spd))&&last&&last.t){const dt=(t-last.t)/3600000;if(dt>3/3600){const v=dist(last.pt,pt)/dt/3.6;spd=v<350?(last.spd!=null&&!isNaN(last.spd)?last.spd*0.6+v*0.4:v):last.spd}else spd=last.spd}
@@ -166,7 +166,7 @@ function applyPos(pt,t,spd,hdg,alt,acc,src){
   if((hdg==null||isNaN(hdg))&&last)hdg=last.hdg;
   last={pt,t,spd,hdg,alt,acc,src};
   const lt=trail[trail.length-1];
-  if(!lt||dist([lt[0],lt[1]],pt)>1){trail.push([+pt[0].toFixed(4),+pt[1].toFixed(4),c.altitude==null?null:Math.round(c.altitude)]);if(trail.length>3000)trail.shift();store.set('ft_trail',trail)}
+  if(!lt||dist([lt[0],lt[1]],pt)>1){trail.push([+pt[0].toFixed(4),+pt[1].toFixed(4),c.altitude==null?null:Math.round(c.altitude),t]);if(trail.length>3000)trail.shift();store.set('ft_trail',trail)}
   store.set('ft_last',last);
   render();updTrail();
 }
@@ -222,17 +222,18 @@ $('look').onclick=async()=>{
     showCands(ac,ac.length?'Found it. Tap to track:':`${q} isn't being received right now. Check the number, or use Find my flight.`)}
   catch(e){$('flmsg').textContent='Could not reach the flight-data service ('+e.message+').'}
 };
-let trkHex=store.get('ft_hex',null),trkTimer=null,trkRoute=false,routeTxt='';
-function track(a){trkHex=a.hex;store.set('ft_hex',trkHex);$('cands').innerHTML='';$('flmsg').textContent='';trkRoute=false;onAdsb(a);startPoll()}
+let lastAdsb=0,trkHex=store.get('ft_hex',null),trkTimer=null,trkRoute=false,routeTxt='';
+function track(a){trkHex=a.hex;store.set('ft_hex',trkHex);$('cands').innerHTML='';$('flmsg').textContent='';trkRoute=false;onAdsb(a);startPoll();fetchTrace(a.hex)}
 $('tStop').onclick=()=>{trkHex=null;store.set('ft_hex',null);clearInterval(trkTimer);$('trk').hidden=true};
-function startPoll(){clearInterval(trkTimer);poll();trkTimer=setInterval(poll,15000)}
+function startPoll(){clearInterval(trkTimer);poll();trkTimer=setInterval(poll,10000)}
 async function poll(){if(!trkHex)return;try{const j=await api('/hex/'+trkHex);const a=(j.ac||[])[0];if(a)onAdsb(a);else $('tInfo').textContent='Aircraft not being received right now; will keep trying.'}catch(e){$('tInfo').textContent='Lost connection to flight data; will keep trying.'}}
 function onAdsb(a){
   $('trk').hidden=false;$('tCs').textContent=flightName(a.flight)+routeTxt;
   const af=ftOf(a),age=(a.seen_pos??a.seen??0);
   $('tInfo').textContent=[a.t&&('Aircraft '+a.t),a.r,typeof a.alt_baro==='number'?Math.round(a.alt_baro).toLocaleString()+' ft (pressure alt)':'',a.gs!=null?Math.round(a.gs)+' kt ground speed':'',a.ias?Math.round(a.ias)+' kt airspeed':'',a.oat!=null?'outside air '+a.oat+'°C':'','updated '+Math.round(age)+'s ago'].filter(Boolean).join(' · ');
   // Use ADS-B position when phone GPS has no fresh fix
-  if(a.lat!=null&&Date.now()-lastGps>45000){applyPos([a.lat,a.lon],Date.now()-age*1000,a.gs!=null?a.gs*0.514444:null,a.track??null,af!=null?af*0.3048:null,null,'adsb')}
+  if(a.lat!=null){lastAdsb=Date.now()}
+  if(a.lat!=null&&(Date.now()-lastGps>20000||lastGpsAcc>500)){applyPos([a.lat,a.lon],Date.now()-age*1000,a.gs!=null?a.gs*0.514444:null,a.track??null,af!=null?af*0.3048:null,null,'adsb')}
   if(!trkRoute&&a.flight&&a.lat!=null){trkRoute=true;fetchRoute(a)}
 }
 async function fetchRoute(a){
@@ -247,13 +248,28 @@ async function fetchRoute(a){
       routeTxt=' · '+from+' → '+to;$('tCs').textContent=flightName(a.flight)+routeTxt}
   }catch(e){}
 }
-if(trkHex)startPoll();
+async function fetchTrace(hex){
+  // full track of this aircraft today, so the flown path starts at takeoff
+  for(const kind of ['trace_full','trace_recent']){
+    try{
+      const r=await fetch(`https://globe.adsb.lol/data/traces/${hex.slice(-2)}/${kind}_${hex}.json`);if(!r.ok)continue;
+      const j=await r.json(),tr=j.trace||[];if(!tr.length)continue;
+      let st=0;for(let i=tr.length-1;i>=0;i--)if(tr[i][3]==='ground'){st=i+1;break}
+      const pts=[];for(const e of tr.slice(st)){if(e[1]==null)continue;const p=[+e[1].toFixed(4),+e[2].toFixed(4),typeof e[3]==='number'?Math.round(e[3]*0.3048):null];const q=pts[pts.length-1];if(!q||dist([q[0],q[1]],[p[0],p[1]])>1)pts.push(p)}
+      if(pts.length>5){const endT=(j.timestamp||0)*1000+(tr[tr.length-1][0]||0)*1000;trail=pts.concat(trail.filter(t=>t[3]&&t[3]>endT));store.set('ft_trail',trail);updTrail();render();return}
+    }catch(e){}
+  }
+}
+if(trkHex){startPoll();fetchTrace(trkHex)}
 
 function render(){
   const [a,b]=ends(),total=dist(a,b);
   $('lblFrom').textContent=from;$('lblTo').textContent=to;$('units').textContent='Units: '+(mi?'mi':'km');
   if(!last){$('remain').textContent=fmtD(total);return}
-  const p=last.pt,rem=dist(p,b),fl=Math.max(0,total-rem),pct=Math.min(100,Math.max(0,fl/total*100));
+  const p=last.pt,rem=dist(p,b);
+  let fl=Math.max(0,total-rem);
+  if(trail.length>1&&dist([trail[0][0],trail[0][1]],a)<120){fl=dist(a,[trail[0][0],trail[0][1]]);for(let i=1;i<trail.length;i++)fl+=dist([trail[i-1][0],trail[i-1][1]],[trail[i][0],trail[i][1]]);fl+=dist([trail[trail.length-1][0],trail[trail.length-1][1]],p)}
+  const pct=Math.min(100,Math.max(0,fl/(fl+rem)*100));
   $('prog').style.width=pct+'%';$('pct').textContent=Math.round(pct)+'%';
   $('remain').textContent=fmtD(rem);$('flown').textContent=fmtD(fl);
   const kmh=last.spd!=null&&!isNaN(last.spd)?last.spd*3.6:null;
@@ -298,35 +314,35 @@ let lat0,lon0,kx;
 const X=(lat,lon)=>new THREE.Vector3((lon-lon0)*111.32*kx,0,-(lat-lat0)*110.57);
 const world=new THREE.Group();scene.add(world);
 
+const flat=(o,n)=>{o.renderOrder=n;o.material.depthWrite=false;return o};
 function lineSegsFrom(arrs,color,y,opacity){
   const pos=[];for(const a of arrs){for(let i=0;i+3<a.length;i+=2){const p=X(a[i+1],a[i]),q=X(a[i+3],a[i+2]);pos.push(p.x,y,p.z,q.x,y,q.z)}}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-  return new THREE.LineSegments(g,new THREE.LineBasicMaterial({color,transparent:opacity<1,opacity}));
+  return flat(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color,transparent:opacity<1,opacity})),2);
 }
 
 
-let routeLine,trailTop,trailCurtain,apBeacons=[],labels=[];
-const cloudGeo=new THREE.IcosahedronGeometry(1,1),cloudMat=new THREE.MeshStandardMaterial({color:'#ffffff',roughness:1,transparent:true,opacity:0.82,flatShading:true});
+let routeLine,groundTrack,trailTop,trailCurtain,apBeacons=[],labels=[];
 
 rebuildWorld=function(){
   world.clear();labels.forEach(l=>l.el.remove());labels=[];
   const [a,b]=ends();lat0=(a[0]+b[0])/2;lon0=(a[1]+b[1])/2;kx=Math.cos(rad(lat0));
   // ground
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(60000,60000),new THREE.MeshBasicMaterial({color:'#12303f'}));
-  ground.rotation.x=-Math.PI/2;ground.position.y=-0.05;world.add(ground);
+  ground.rotation.x=-Math.PI/2;ground.position.y=0;world.add(flat(ground,0));
   // lakes
   const lakeMat=new THREE.MeshBasicMaterial({color:'#0d4a75'});
   for(const L of GEO.l){const sh=new THREE.Shape();for(let i=0;i<L.length;i+=2){const p=X(L[i+1],L[i]);i?sh.lineTo(p.x,-p.z):sh.moveTo(p.x,-p.z)}
-    const m=new THREE.Mesh(new THREE.ShapeGeometry(sh),lakeMat);m.rotation.x=-Math.PI/2;m.position.y=0.01;world.add(m)}
+    const m=new THREE.Mesh(new THREE.ShapeGeometry(sh),lakeMat);m.rotation.x=-Math.PI/2;m.position.y=0;world.add(flat(m,1))}
   const grid=[],g5=v=>Math.round(v/5)*5;for(let lo=g5(lon0-45);lo<=lon0+45;lo+=5){const a=[];for(let la=g5(lat0-35);la<=lat0+35;la+=0.5)a.push(lo,la);grid.push(a)}for(let la=g5(lat0-35);la<=lat0+35;la+=5){const a=[];for(let lo=g5(lon0-45);lo<=lon0+45;lo+=0.5)a.push(lo,la);grid.push(a)}
   world.add(lineSegsFrom(grid,'#1f4d61',0.02,0.7));
   world.add(lineSegsFrom(GEO.l,'#7cc4ea',0.03,0.9));
   world.add(lineSegsFrom(GEO.c,'#9fd6f2',0.03,0.9));
   world.add(lineSegsFrom(GEO.s,'#5fb3c9',0.04,0.75));
   world.add(lineSegsFrom(GEO.n,'#9ff0ff',0.05,1));
-  // planned route on the ground
-  const rp=gc(a,b,200).map(p=>X(p[0],p[1]).setY(0.08));
-  routeLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints(rp),new THREE.LineDashedMaterial({color:'#ffffff',dashSize:10,gapSize:6}));routeLine.computeLineDistances();world.add(routeLine);
+  // remaining route: from you to the destination (filled in by updTrail)
+  routeLine=flat(new THREE.Line(new THREE.BufferGeometry(),new THREE.LineDashedMaterial({color:'#ffffff',dashSize:10,gapSize:6})),3);world.add(routeLine);
+  groundTrack=flat(new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:'#ff3d9a'})),3);world.add(groundTrack);
   // cities
   const dotGeo=new THREE.CylinderGeometry(1,1,0.4,12),dotMat=new THREE.MeshBasicMaterial({color:'#ffcf6b'});
   for(const c of CITIES){const p=X(c[1],c[2]);const d=new THREE.Mesh(dotGeo,dotMat);d.position.copy(p);d.scale.set(1.6,1,1.6);world.add(d);addLabel(c[0],p.setY(0.5),'')}
@@ -337,13 +353,6 @@ rebuildWorld=function(){
     const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,14,16,1,true),new THREE.MeshBasicMaterial({color:'#ff3d9a',transparent:true,opacity:0.55,side:THREE.DoubleSide,depthWrite:false}));beam.position.y=7;g.add(beam);
     const pad=new THREE.Mesh(new THREE.CylinderGeometry(3,3,0.3,24),new THREE.MeshBasicMaterial({color:'#ff3d9a'}));g.add(pad);
     world.add(g);apBeacons.push(g);addLabel(k+' · '+AP[k][0],p.clone().setY(15),'ap')}
-  // clouds along the route
-  const N=700,inst=new THREE.InstancedMesh(cloudGeo,cloudMat,N),m=new THREE.Matrix4(),q=new THREE.Quaternion(),s=new THREE.Vector3();let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
-  const along=gc(a,b,N);
-  for(let i=0;i<N;i++){const c=X(along[i][0],along[i][1]);const off=(rnd()-.5)*700,ang=rad(brg(a,b)+90);
-    const pos=new THREE.Vector3(c.x+Math.sin(ang)*off+(rnd()-.5)*60,2+rnd()*4,c.z-Math.cos(ang)*off+(rnd()-.5)*60);
-    const sz=1.2+rnd()*3.5;s.set(sz*(1.4+rnd()),sz*0.55,sz*(1+rnd()));q.setFromEuler(new THREE.Euler(0,rnd()*6,0));m.compose(pos,q,s);inst.setMatrixAt(i,m)}
-  world.add(inst);
   // trail
   trailTop=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:'#ff6fb5'}));
   trailCurtain=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color:'#ff3d9a',transparent:true,opacity:0.09,side:THREE.DoubleSide,depthWrite:false}));
@@ -360,6 +369,9 @@ updTrail=function(){
   trailTop.geometry.dispose();trailTop.geometry=new THREE.BufferGeometry().setFromPoints(pts);
   const pos=[];for(let i=0;i+1<pts.length;i++){const p=pts[i],q=pts[i+1];pos.push(p.x,0,p.z,p.x,p.y,p.z,q.x,q.y,q.z,p.x,0,p.z,q.x,q.y,q.z,q.x,0,q.z)}
   trailCurtain.geometry.dispose();const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));trailCurtain.geometry=g;
+  groundTrack.geometry.dispose();groundTrack.geometry=new THREE.BufferGeometry().setFromPoints(pts.map(p=>p.clone().setY(0)));
+  const [a,b]=ends(),start=last?last.pt:a;
+  routeLine.geometry.dispose();routeLine.geometry=new THREE.BufferGeometry().setFromPoints(gc(start,b,120).map(p=>X(p[0],p[1])));routeLine.computeLineDistances();
 }
 
 /* ---------- the airliner ---------- */
