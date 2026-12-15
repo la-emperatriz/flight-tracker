@@ -3,41 +3,41 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0d1c24">
+<meta name="theme-color" content="#0a1622">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Flight tracker</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.png">
-<link rel="stylesheet" href="lib/maplibre-gl.css">
 <style>
-:root{--bg:#0d1c24;--ink:#eef5f7;--dim:#8fb0bc;--acc:#ff3d9a;--line:#2b5262}
+:root{--bg:#0a1622;--ink:#eef5f7;--dim:#8fb0bc;--acc:#ff3d9a;--line:#24465a}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
 h1{font-size:20px;margin:0}
-select,button{font:inherit;font-size:16px;color:var(--ink);background:#1d3a47;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px}
+select,button{font:inherit;font-size:16px;color:var(--ink);background:#1a3546;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px}
 button.on,button.go{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
-.wrap{position:relative}
-#map{width:100%;height:58vh;min-height:300px;background:#02060a}
-.modes{position:absolute;left:10px;bottom:34px;display:flex;gap:6px;z-index:2}
-.modes button{background:#0d1c24d9;backdrop-filter:blur(6px)}
-#hud{position:absolute;left:10px;top:10px;z-index:2;background:#0d1c24cc;backdrop-filter:blur(6px);border-radius:10px;padding:6px 10px;font-size:14px;font-variant-numeric:tabular-nums;pointer-events:none}
+.wrap{position:relative;overflow:hidden}
+#scene{display:block;width:100%;height:60vh;min-height:320px;touch-action:none}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#labels div{position:absolute;left:0;top:0;white-space:nowrap;font-size:12px;color:#cfe8f0;text-shadow:0 0 4px #000,0 0 2px #000;will-change:transform}
+#labels div.ap{font-size:14px;font-weight:800;color:#fff}
+.modes{position:absolute;left:10px;bottom:10px;display:flex;gap:6px}
+.modes button{background:#0a1622cc;backdrop-filter:blur(6px)}
+#hud{position:absolute;left:10px;top:10px;background:#0a1622cc;backdrop-filter:blur(6px);border-radius:10px;padding:6px 10px;font-size:14px;font-variant-numeric:tabular-nums;pointer-events:none}
 #hud:empty{display:none}
-.plane{width:56px;height:56px;filter:drop-shadow(10px 14px 4px rgba(0,0,0,.55));transition:transform .2s}
+#err{position:absolute;inset:0;display:none;padding:16px;color:var(--dim)}
 #status{padding:8px 16px;color:var(--dim);font-size:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border-block:1px solid var(--line)}
 .c{background:var(--bg);padding:12px 16px}
 .c b{display:block;font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}
 .c span{color:var(--dim);font-size:13px}
 .big b{color:var(--acc)}
-.bar{height:10px;background:#1d3a47;border-radius:5px;margin:4px 16px 12px;overflow:hidden}
+.bar{height:10px;background:#1a3546;border-radius:5px;margin:4px 16px 12px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--acc)}
 .row{display:flex;justify-content:space-between;padding:12px 16px 0;color:var(--dim);font-size:14px}
 footer{padding:16px;color:var(--dim);font-size:13px}
 footer button{margin:4px 6px 0 0}
-.apl{color:#fff;font-weight:800;font-size:14px;text-shadow:0 0 3px #000,0 0 3px #000}
-.maplibregl-ctrl-attrib{font-size:10px}
 </style>
 </head>
 <body>
@@ -50,20 +50,22 @@ footer button{margin:4px 6px 0 0}
   </div>
 </header>
 <div class="wrap">
-  <div id="map" aria-label="3D route map"></div>
+  <canvas id="scene" aria-label="3D view of your flight"></canvas>
+  <div id="labels"></div>
   <div id="hud"></div>
+  <div id="err">3D view needs WebGL, which this browser has turned off. The GPS readout below still works.</div>
   <div class="modes">
-    <button id="mFollow" class="on">Follow</button>
-    <button id="mOver">Overview</button>
-    <button id="mGlobe">Globe</button>
+    <button id="mChase" class="on">Chase</button>
+    <button id="mTop">Top</button>
+    <button id="mRoute">Route</button>
   </div>
 </div>
 <div id="status">Tap “Start GPS” below. Sit by a window if you can — GPS works in airplane mode.</div>
 <div class="row"><span id="lblFrom"></span><span id="pct">0%</span><span id="lblTo"></span></div>
 <div class="bar"><i id="prog"></i></div>
 <div class="grid">
-  <div class="c big"><b id="eta">—</b><span>Arrival (your phone's time) at current speed</span></div>
-  <div class="c big"><b id="left">—</b><span>Time remaining</span></div>
+  <div class="c big"><b id="eta">—</b><span>Estimated landing (your phone's time)</span></div>
+  <div class="c big"><b id="left">—</b><span>Time to landing</span></div>
   <div class="c"><b id="remain">—</b><span>Distance to go</span></div>
   <div class="c"><b id="flown">—</b><span>Distance flown</span></div>
   <div class="c"><b id="spd">—</b><span>Ground speed</span></div>
@@ -74,26 +76,25 @@ footer button{margin:4px 6px 0 0}
 </div>
 <footer>
   <button class="go" id="start">Start GPS</button>
-  <button id="save">Save map for offline</button>
   <button id="units">Units: mi</button>
   <button id="wake">Keep screen on</button>
   <button id="clear">Clear trail</button>
-  <p id="saveMsg"></p>
-  <p>Drag to pan, pinch to zoom, two-finger drag up/down to tilt, twist to rotate. Satellite imagery and terrain load while you have wifi; tap “Save map for offline” to keep the route area. Without internet the GPS readout, route and trail still work.</p>
-  <p>Arrival time assumes your current ground speed for the rest of a straight-line route. Your location stays on this phone.</p>
+  <p>Drag to orbit around the plane, pinch to zoom, two fingers to pan. Everything runs on your phone, so it works with no internet.</p>
+  <p>Landing estimate uses your current ground speed, then allows for the slower descent and approach. It's usually within about 10 minutes; headwinds near the destination and holding patterns can add more.</p>
 </footer>
-<script src="lib/maplibre-gl.js"></script>
-<script>
-{
+<script src="geo.js"></script>
+<script type="module">
+import * as THREE from './lib/three.module.min.js';
+import {OrbitControls} from './lib/OrbitControls.js';
+
 const AP={LAS:['Las Vegas',36.084,-115.1537],RNO:['Reno',39.4991,-119.7681],YYZ:['Toronto',43.6777,-79.6248],YTZ:['Toronto City',43.6275,-79.3962]};
-const CITIES=[['Las Vegas',36.17,-115.14],['Reno',39.53,-119.81],['St. George UT',37.1,-113.58],['Salt Lake City',40.76,-111.89],['Cedar City UT',37.68,-113.06],['Ely NV',39.25,-114.89],['Elko NV',40.83,-115.76],['Moab UT',38.57,-109.55],['Grand Junction CO',39.06,-108.55],['Vernal UT',40.46,-109.53],['Rock Springs WY',41.59,-109.2],['Casper WY',42.87,-106.31],['Cheyenne WY',41.14,-104.82],['Denver',39.74,-104.99],['Fort Collins CO',40.59,-105.08],['Rapid City SD',44.08,-103.23],['Scottsbluff NE',41.87,-103.67],['North Platte NE',41.12,-100.77],['Pierre SD',44.37,-100.35],['Kearney NE',40.7,-99.08],['Sioux Falls SD',43.55,-96.73],['Omaha',41.26,-95.94],['Lincoln NE',40.81,-96.68],['Sioux City IA',42.5,-96.4],['Des Moines',41.59,-93.62],['Kansas City',39.1,-94.58],['Minneapolis',44.98,-93.27],['Rochester MN',44.02,-92.47],['Cedar Rapids IA',41.98,-91.67],['Dubuque IA',42.5,-90.66],['Madison WI',43.07,-89.4],['Milwaukee',43.04,-87.91],['Chicago',41.88,-87.63],['Green Bay WI',44.51,-88.01],['Rockford IL',42.27,-89.09],['Grand Rapids MI',42.96,-85.67],['Lansing MI',42.73,-84.56],['Flint MI',43.01,-83.69],['Saginaw MI',43.42,-83.95],['Detroit',42.33,-83.05],['Toledo OH',41.65,-83.54],['Sarnia ON',42.97,-82.4],['London ON',42.98,-81.25],['Kitchener ON',43.45,-80.49],['Hamilton ON',43.26,-79.87],['Toronto',43.65,-79.38],['Boise ID',43.62,-116.2],['Twin Falls ID',42.56,-114.46],['Pocatello ID',42.87,-112.45],['Idaho Falls ID',43.49,-112.03],['Jackson WY',43.48,-110.76],['Billings MT',45.78,-108.5],['Sheridan WY',44.8,-106.96],['Gillette WY',44.29,-105.5],['Aberdeen SD',45.46,-98.49],['Fargo ND',46.88,-96.79],['Duluth MN',46.79,-92.1],['Marquette MI',46.54,-87.4],['Traverse City MI',44.76,-85.62],['Sault Ste. Marie',46.5,-84.35],['Sudbury ON',46.49,-80.99],['Peoria IL',40.69,-89.59],['Indianapolis',39.77,-86.16],['Fort Wayne IN',41.08,-85.14],['Cleveland',41.5,-81.69],['Buffalo NY',42.89,-78.88],['Wichita KS',37.69,-97.34],['Colorado Springs',38.83,-104.82],['Albuquerque',35.08,-106.65],['Flagstaff AZ',35.2,-111.65],['Lake Michigan',43.8,-87.1],['Lake Huron',44.6,-82.4],['Lake Erie',42.2,-81.2],['Great Salt Lake',41.1,-112.5]];
-const IMG='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-const LBL='https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
-const DEM='https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const CITIES=[['Las Vegas',36.17,-115.14],['Reno',39.53,-119.81],['St. George',37.1,-113.58],['Salt Lake City',40.76,-111.89],['Cedar City',37.68,-113.06],['Ely',39.25,-114.89],['Elko',40.83,-115.76],['Moab',38.57,-109.55],['Grand Junction',39.06,-108.55],['Vernal',40.46,-109.53],['Rock Springs',41.59,-109.2],['Casper',42.87,-106.31],['Cheyenne',41.14,-104.82],['Denver',39.74,-104.99],['Fort Collins',40.59,-105.08],['Rapid City',44.08,-103.23],['Scottsbluff',41.87,-103.67],['North Platte',41.12,-100.77],['Pierre',44.37,-100.35],['Kearney',40.7,-99.08],['Sioux Falls',43.55,-96.73],['Omaha',41.26,-95.94],['Lincoln',40.81,-96.68],['Sioux City',42.5,-96.4],['Des Moines',41.59,-93.62],['Kansas City',39.1,-94.58],['Minneapolis',44.98,-93.27],['Rochester MN',44.02,-92.47],['Cedar Rapids',41.98,-91.67],['Dubuque',42.5,-90.66],['Madison',43.07,-89.4],['Milwaukee',43.04,-87.91],['Chicago',41.88,-87.63],['Green Bay',44.51,-88.01],['Rockford',42.27,-89.09],['Grand Rapids',42.96,-85.67],['Lansing',42.73,-84.56],['Flint',43.01,-83.69],['Saginaw',43.42,-83.95],['Detroit',42.33,-83.05],['Toledo',41.65,-83.54],['Sarnia',42.97,-82.4],['London ON',42.98,-81.25],['Kitchener',43.45,-80.49],['Hamilton',43.26,-79.87],['Toronto',43.65,-79.38],['Boise',43.62,-116.2],['Twin Falls',42.56,-114.46],['Pocatello',42.87,-112.45],['Idaho Falls',43.49,-112.03],['Jackson',43.48,-110.76],['Billings',45.78,-108.5],['Sheridan',44.8,-106.96],['Gillette',44.29,-105.5],['Aberdeen SD',45.46,-98.49],['Fargo',46.88,-96.79],['Duluth',46.79,-92.1],['Marquette',46.54,-87.4],['Traverse City',44.76,-85.62],['Sault Ste. Marie',46.5,-84.35],['Sudbury',46.49,-80.99],['Peoria',40.69,-89.59],['Indianapolis',39.77,-86.16],['Fort Wayne',41.08,-85.14],['Cleveland',41.5,-81.69],['Buffalo',42.89,-78.88],['Wichita',37.69,-97.34],['Colorado Springs',38.83,-104.82],['Albuquerque',35.08,-106.65],['Flagstaff',35.2,-111.65],['Phoenix',33.45,-112.07],['St. Louis',38.63,-90.2],['Cincinnati',39.1,-84.51],['Pittsburgh',40.44,-79.99],['Ottawa',45.42,-75.7],['Winnipeg',49.9,-97.14],['Regina',50.45,-104.61],['Calgary',51.05,-114.07],['Seattle',47.61,-122.33],['Portland',45.52,-122.68],['San Francisco',37.77,-122.42],['Los Angeles',34.05,-118.24]];
+const WATER=[['Lake Michigan',43.8,-87.1],['Lake Huron',44.6,-82.4],['Lake Erie',42.2,-81.2],['Lake Superior',47.6,-87.5],['Great Salt Lake',41.1,-112.5],['Lake Ontario',43.6,-77.9]];
 const R=6371,rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-let from=store.get('ft_from','LAS'),to=store.get('ft_to','YYZ'),mi=store.get('ft_mi',true),trail=store.get('ft_trail',[]),last=store.get('ft_last',null),lock=null,watchId=null,mode='follow',apMarks=[],map=null,plane=null,ready=false;
+let updTrail=()=>{},rebuildWorld=()=>{};
+let from=store.get('ft_from','LAS'),to=store.get('ft_to','YYZ'),mi=store.get('ft_mi',true),trail=store.get('ft_trail',[]),last=store.get('ft_last',null),lock=null,watchId=null;
 
 function dist(a,b){const dLat=rad(b[0]-a[0]),dLon=rad(b[1]-a[1]);const h=Math.sin(dLat/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
 function brg(a,b){const y=Math.sin(rad(b[1]-a[1]))*Math.cos(rad(b[0])),x=Math.cos(rad(a[0]))*Math.sin(rad(b[0]))-Math.sin(rad(a[0]))*Math.cos(rad(b[0]))*Math.cos(rad(b[1]-a[1]));return (deg(Math.atan2(y,x))+360)%360}
@@ -102,23 +103,22 @@ const compass=b=>['N','NE','E','SE','S','SW','W','NW'][Math.round(b/45)%8];
 const fmtD=km=>mi?Math.round(km*0.621371).toLocaleString()+' mi':Math.round(km).toLocaleString()+' km';
 const fmtT=h=>{const m=Math.round(h*60);return Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m'};
 const ends=()=>[[AP[from][1],AP[from][2]],[AP[to][1],AP[to][2]]];
-const ll=p=>[p[1],p[0]];
-const hdgOf=()=>last&&last.hdg!=null&&!isNaN(last.hdg)?last.hdg:(last?brg(last.pt,ends()[1]):brg(...ends()));
+const hdgOf=()=>last&&last.hdg!=null&&!isNaN(last.hdg)?last.hdg:brg(last?last.pt:ends()[0],ends()[1]);
+// Landing estimate: cruise at current speed until ~200 km out, then a typical descent/approach (~200 km in ~30 min incl. maneuvering).
+function hoursToLand(rem,kmh){const D=200;if(rem>D)return (rem-D)/kmh+0.5;return rem/D*0.5}
 
 for(const s of [$('from'),$('to')])s.innerHTML=Object.keys(AP).map(k=>`<option value="${k}">${k} · ${AP[k][0]}</option>`).join('');
 $('from').value=from;$('to').value=to;
-$('from').onchange=e=>{from=e.target.value;store.set('ft_from',from);render();updRoute()};
-$('to').onchange=e=>{to=e.target.value;store.set('ft_to',to);render();updRoute()};
+$('from').onchange=e=>{from=e.target.value;store.set('ft_from',from);rebuildWorld()};
+$('to').onchange=e=>{to=e.target.value;store.set('ft_to',to);rebuildWorld()};
 $('units').onclick=()=>{mi=!mi;store.set('ft_mi',mi);render()};
 $('clear').onclick=()=>{trail=[];store.set('ft_trail',trail);updTrail()};
-
 $('wake').onclick=async()=>{
   try{if(lock){await lock.release();lock=null;$('wake').textContent='Keep screen on';return}
   lock=await navigator.wakeLock.request('screen');$('wake').textContent='Screen stays on ✓';lock.addEventListener('release',()=>{lock=null;$('wake').textContent='Keep screen on'})}
   catch(e){$('wake').textContent='Not supported here'}
 };
 document.addEventListener('visibilitychange',()=>{if(!lock&&document.visibilityState==='visible'&&$('wake').textContent.includes('✓'))$('wake').click()});
-
 $('start').onclick=()=>{
   if(!('geolocation' in navigator)){$('status').textContent='This browser has no GPS access.';return}
   if(watchId!=null)navigator.geolocation.clearWatch(watchId);
@@ -128,7 +128,6 @@ $('start').onclick=()=>{
   },{enableHighAccuracy:true,maximumAge:0,timeout:120000});
   $('start').textContent='GPS on';
 };
-
 function onFix(p){
   const c=p.coords,t=p.timestamp,pt=[c.latitude,c.longitude];
   let spd=c.speed;
@@ -138,9 +137,9 @@ function onFix(p){
   if((hdg==null||isNaN(hdg))&&last)hdg=last.hdg;
   last={pt,t,spd,hdg,alt:c.altitude,acc:c.accuracy};
   const lt=trail[trail.length-1];
-  if(!lt||dist([lt[0],lt[1]],pt)>1){trail.push([+pt[0].toFixed(4),+pt[1].toFixed(4)]);if(trail.length>3000)trail.shift();store.set('ft_trail',trail)}
+  if(!lt||dist([lt[0],lt[1]],pt)>1){trail.push([+pt[0].toFixed(4),+pt[1].toFixed(4),c.altitude==null?null:Math.round(c.altitude)]);if(trail.length>3000)trail.shift();store.set('ft_trail',trail)}
   store.set('ft_last',last);
-  render();updPlane();updTrail();
+  render();updTrail();
 }
 setInterval(()=>{if(last&&watchId!=null)$('status').textContent=`GPS fix ${Math.round((Date.now()-last.t)/1000)}s ago · accuracy ±${Math.round(last.acc||0)} m`},1000);
 
@@ -160,107 +159,227 @@ function render(){
   $('pos').textContent=p[0].toFixed(3)+'°, '+p[1].toFixed(3)+'°';
   let best=null,bd=1e9;for(const c of CITIES){const d=dist(p,[c[1],c[2]]);if(d<bd){bd=d;best=c}}
   $('near').textContent=bd<8?'Over '+best[0]:fmtD(bd)+' '+compass(brg([best[1],best[2]],p))+' of '+best[0];
-  if(kmh&&kmh>150){const h=rem/kmh;$('left').textContent=fmtT(h);$('eta').textContent=new Date(Date.now()+h*3600000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
+  if(kmh&&kmh>150){const h=hoursToLand(rem,kmh);$('left').textContent=fmtT(h);$('eta').textContent=new Date(Date.now()+h*3600000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
   else{$('left').textContent='—';$('eta').textContent='—'}
   $('hud').textContent=[spdTxt,altTxt,fmtD(rem)+' to '+to].filter(s=>s!=='—').join(' · ');
 }
 
-/* ---------- 3D map ---------- */
-const PLANE_SVG=`<svg class="plane" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-<defs><linearGradient id="fz" x1="0" x2="1"><stop offset="0" stop-color="#c9d2d8"/><stop offset=".45" stop-color="#fff"/><stop offset="1" stop-color="#aeb9c0"/></linearGradient>
-<linearGradient id="wg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f7f9"/><stop offset="1" stop-color="#b9c4cb"/></linearGradient></defs>
-<path d="M50 30 L92 54 L92 59 L53 49 Z M50 30 L8 54 L8 59 L47 49 Z" fill="url(#wg)" stroke="#7d8a92" stroke-width=".6"/>
-<path d="M50 78 L67 86 L67 89 L51 85 Z M50 78 L33 86 L33 89 L49 85 Z" fill="url(#wg)" stroke="#7d8a92" stroke-width=".6"/>
-<rect x="29" y="42" width="5" height="11" rx="2.4" fill="#8f9ba3"/><rect x="66" y="42" width="5" height="11" rx="2.4" fill="#8f9ba3"/>
-<path d="M50 4 C54 4 55.5 10 55.5 18 L55.5 80 C55.5 88 52 95 50 96 C48 95 44.5 88 44.5 80 L44.5 18 C44.5 10 46 4 50 4 Z" fill="url(#fz)" stroke="#7d8a92" stroke-width=".6"/>
-<path d="M47 9 Q50 6 53 9 L53 11 Q50 9.5 47 11 Z" fill="#1d2b33"/>
-<path d="M49.2 80 L50.8 80 L50.6 95 L49.4 95 Z" fill="#ff3d9a"/>
-<circle cx="8.5" cy="56.5" r="1.2" fill="#ff2a2a"/><circle cx="91.5" cy="56.5" r="1.2" fill="#26e05a"/>
-</svg>`;
+/* ================= 3D world ================= */
+const canvas=$('scene');
+let renderer;
+try{renderer=new THREE.WebGLRenderer({canvas,antialias:true,logarithmicDepthBuffer:true})}catch(e){$('err').style.display='block'}
+if(renderer){
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.1;
+const scene=new THREE.Scene();
+const FOGC=new THREE.Color('#2e5a74');
+scene.fog=new THREE.Fog(FOGC,50,3000);
+const camera=new THREE.PerspectiveCamera(55,1,0.005,60000);
+const controls=new OrbitControls(camera,canvas);
+controls.enableDamping=true;controls.dampingFactor=0.08;controls.maxPolarAngle=Math.PI*0.495;controls.minDistance=0.12;controls.maxDistance=9000;controls.screenSpacePanning=false;
 
-function initMap(){
-  if(!window.maplibregl){$('map').innerHTML='<p style="padding:16px;color:#8fb0bc">Map could not load. GPS readout below still works.</p>';return}
-  const [a,b]=ends();
-  try{
-  map=new maplibregl.Map({container:'map',attributionControl:{compact:true},maxPitch:85,
-    center:ll(last?last.pt:a),zoom:last?6.5:3.5,pitch:last?62:30,bearing:last?hdgOf():0,
-    style:{version:8,projection:{type:'globe'},
-      sky:{'sky-color':'#5aa8e6','horizon-color':'#cfe6f7','fog-color':'#cfe6f7','sky-horizon-blend':0.6,'horizon-fog-blend':0.6,'fog-ground-blend':0.4,'atmosphere-blend':['interpolate',['linear'],['zoom'],0,1,8,0.6,12,0]},
-      sources:{
-        img:{type:'raster',tiles:[IMG],tileSize:256,maxzoom:18,attribution:'Imagery © Esri, Maxar, Earthstar Geographics'},
-        lbl:{type:'raster',tiles:[LBL],tileSize:256,maxzoom:13},
-        dem:{type:'raster-dem',tiles:[DEM],tileSize:256,maxzoom:12,encoding:'terrarium',attribution:'Terrain: Mapzen/AWS'},
-        hs:{type:'raster-dem',tiles:[DEM],tileSize:256,maxzoom:12,encoding:'terrarium'}
-      },
-      layers:[
-        {id:'bg',type:'background',paint:{'background-color':'#0b2233'}},
-        {id:'img',type:'raster',source:'img',paint:{'raster-saturation':0.1,'raster-contrast':0.05}},
-        {id:'hs',type:'hillshade',source:'hs',paint:{'hillshade-exaggeration':0.35,'hillshade-shadow-color':'#000'}},
-        {id:'lbl',type:'raster',source:'lbl',paint:{'raster-opacity':0.9}}
-      ],
-      terrain:{source:'dem',exaggeration:1.6}}
-  });
-  }catch(e){$('map').innerHTML='<p style="padding:16px;color:#8fb0bc">3D map needs WebGL, which this browser has turned off. GPS readout below still works.</p>';map=null;return}
-  map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
-  const el=document.createElement('div');el.innerHTML=PLANE_SVG;
-  plane=new maplibregl.Marker({element:el.firstElementChild,rotationAlignment:'map',pitchAlignment:'map'}).setLngLat(ll(last?last.pt:a)).setRotation(hdgOf());
-  map.on('load',()=>{
-    ready=true;
-    map.addSource('route',{type:'geojson',data:routeGJ()});
-    map.addSource('trail',{type:'geojson',data:trailGJ()});
-    map.addSource('aps',{type:'geojson',data:apGJ()});
-    map.addLayer({id:'route-glow',type:'line',source:'route',paint:{'line-color':'#fff','line-width':6,'line-opacity':0.18,'line-blur':3}});
-    map.addLayer({id:'route',type:'line',source:'route',paint:{'line-color':'#ffffff','line-width':2,'line-dasharray':[2,2]}});
-    map.addLayer({id:'trail',type:'line',source:'trail',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ff3d9a','line-width':4}});
-    map.addLayer({id:'aps',type:'circle',source:'aps',paint:{'circle-radius':6,'circle-color':'#fff','circle-stroke-color':'#ff3d9a','circle-stroke-width':2}});
-    for(const k of [from,to]){const d=document.createElement('div');d.className='apl';d.textContent=k;apMarks.push(new maplibregl.Marker({element:d,offset:[0,18]}).setLngLat([AP[k][2],AP[k][1]]).addTo(map))}
-    plane.addTo(map);
-    if(!last)setMode('overview');
-  });
-  map.on('error',()=>{});
-  for(const ev of ['dragstart','rotatestart','pitchstart'])map.on(ev,e=>{if(e.originalEvent&&mode==='follow')setMode('free')});
-}
-const routeGJ=()=>{const [a,b]=ends();return{type:'Feature',geometry:{type:'LineString',coordinates:gc(a,b,128).map(ll)}}};
-const trailGJ=()=>({type:'Feature',geometry:{type:'LineString',coordinates:trail.map(t=>[t[1],t[0]]).concat(last?[ll(last.pt)]:[])}});
-const apGJ=()=>({type:'FeatureCollection',features:[from,to].map(k=>({type:'Feature',properties:{n:k},geometry:{type:'Point',coordinates:[AP[k][2],AP[k][1]]}}))});
-function updRoute(){if(ready){map.getSource('route').setData(routeGJ());map.getSource('aps').setData(apGJ());[from,to].forEach((k,i)=>{apMarks[i].setLngLat([AP[k][2],AP[k][1]]);apMarks[i].getElement().textContent=k});if(mode!=='follow')setMode(mode)}}
-function updTrail(){if(ready)map.getSource('trail').setData(trailGJ())}
-function updPlane(){
-  if(!map||!last)return;
-  plane.setLngLat(ll(last.pt)).setRotation(hdgOf());
-  if(mode==='follow')map.easeTo({center:ll(last.pt),bearing:hdgOf(),duration:900});
-}
-function setMode(m){
-  mode=m;for(const [id,k] of [['mFollow','follow'],['mOver','overview'],['mGlobe','globe']])$(id).classList.toggle('on',k===m);
-  if(!map)return;
-  const [a,b]=ends();
-  if(m==='follow')map.easeTo({center:ll(last?last.pt:a),zoom:Math.max(map.getZoom(),6.5),pitch:62,bearing:hdgOf(),duration:1500});
-  if(m==='overview'){const ps=[a,b].concat(last?[last.pt]:[]),bb=[[Math.min(...ps.map(p=>p[1])),Math.min(...ps.map(p=>p[0]))],[Math.max(...ps.map(p=>p[1])),Math.max(...ps.map(p=>p[0]))]];map.fitBounds(bb,{padding:50,pitch:35,bearing:0,duration:1500})}
-  if(m==='globe')map.easeTo({center:ll(last?last.pt:a),zoom:1.6,pitch:0,bearing:0,duration:2000});
-}
-$('mFollow').onclick=()=>setMode('follow');$('mOver').onclick=()=>setMode('overview');$('mGlobe').onclick=()=>setMode('globe');
+// sky dome
+const sky=new THREE.Mesh(new THREE.SphereGeometry(50000,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
+  uniforms:{top:{value:new THREE.Color('#0b2a55')},mid:{value:new THREE.Color('#3f86c4')},hor:{value:new THREE.Color('#e9a77f')}},
+  vertexShader:'varying vec3 v;void main(){v=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:'uniform vec3 top,mid,hor;varying vec3 v;void main(){float h=v.y;vec3 c=h<0.?mix(hor,vec3(.07,.19,.25),clamp(-h*6.,0.,1.)):mix(mix(hor,mid,smoothstep(0.,.18,h)),top,smoothstep(.18,.9,h));gl_FragColor=vec4(c,1.);}'}));
+sky.renderOrder=-1;scene.add(sky);
 
-/* ---------- offline tile download along the route ---------- */
-function tilesFor(){
-  const [a,b]=ends(),pts=gc(a,b,400).concat(trail.map(t=>[t[0],t[1]])),set=new Set(),out=[];
-  const tx=(lon,z)=>Math.floor((lon+180)/360*2**z),ty=(lat,z)=>Math.floor((1-Math.log(Math.tan(rad(lat))+1/Math.cos(rad(lat)))/Math.PI)/2*2**z);
-  for(let z=1;z<=9;z++){const r=z>=6?1:0;for(const p of pts){const x=tx(p[1],z),y=ty(p[0],z);for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++){const k=z+'/'+(x+dx)+'/'+(y+dy);if(!set.has(k)){set.add(k);out.push([z,x+dx,y+dy])}}}}
-  return out;
-}
-$('save').onclick=async()=>{
-  if(!navigator.serviceWorker||!navigator.serviceWorker.controller){$('saveMsg').textContent='Offline saving needs the app to be opened once more (reload the page), then tap again.';return}
-  const ts=tilesFor(),urls=[];
-  for(const [z,x,y] of ts){const f=(u)=>u.replace('{z}',z).replace('{x}',x).replace('{y}',y);urls.push(f(IMG));if(z<=9)urls.push(f(LBL));if(z<=8)urls.push(f(DEM))}
-  let done=0,fail=0,i=0;$('save').disabled=true;
-  const work=async()=>{while(i<urls.length){const u=urls[i++];try{const r=await fetch(u,{mode:'cors'});if(!r.ok)fail++}catch(e){fail++}done++;if(done%10===0||done===urls.length)$('saveMsg').textContent=`Saving map: ${done} / ${urls.length} tiles${fail?` (${fail} failed)`:''}`}};
-  await Promise.all(Array.from({length:8},work));
-  $('save').disabled=false;$('saveMsg').textContent=`Saved ${done-fail} map tiles along your route for offline use.`;
-};
+scene.add(new THREE.HemisphereLight('#cfe6ff','#2a3b2a',1.6));
+const sun=new THREE.DirectionalLight('#fff1dd',2.6);sun.position.set(-0.5,1,0.4);scene.add(sun);scene.add(sun.target);
 
-initMap();
+let lat0,lon0,kx;
+const X=(lat,lon)=>new THREE.Vector3((lon-lon0)*111.32*kx,0,-(lat-lat0)*110.57);
+const world=new THREE.Group();scene.add(world);
+
+function lineSegsFrom(arrs,color,y,opacity){
+  const pos=[];for(const a of arrs){for(let i=0;i+3<a.length;i+=2){const p=X(a[i+1],a[i]),q=X(a[i+3],a[i+2]);pos.push(p.x,y,p.z,q.x,y,q.z)}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  return new THREE.LineSegments(g,new THREE.LineBasicMaterial({color,transparent:opacity<1,opacity}));
+}
+
+
+let routeLine,trailTop,trailCurtain,apBeacons=[],labels=[];
+const cloudGeo=new THREE.IcosahedronGeometry(1,1),cloudMat=new THREE.MeshStandardMaterial({color:'#ffffff',roughness:1,transparent:true,opacity:0.82,flatShading:true});
+
+rebuildWorld=function(){
+  world.clear();labels.forEach(l=>l.el.remove());labels=[];
+  const [a,b]=ends();lat0=(a[0]+b[0])/2;lon0=(a[1]+b[1])/2;kx=Math.cos(rad(lat0));
+  // ground
+  const ground=new THREE.Mesh(new THREE.PlaneGeometry(14000,14000),new THREE.MeshBasicMaterial({color:'#12303f'}));
+  ground.rotation.x=-Math.PI/2;ground.position.y=-0.05;world.add(ground);
+  // lakes
+  const lakeMat=new THREE.MeshBasicMaterial({color:'#0d4a75'});
+  for(const L of GEO.l){const sh=new THREE.Shape();for(let i=0;i<L.length;i+=2){const p=X(L[i+1],L[i]);i?sh.lineTo(p.x,-p.z):sh.moveTo(p.x,-p.z)}
+    const m=new THREE.Mesh(new THREE.ShapeGeometry(sh),lakeMat);m.rotation.x=-Math.PI/2;m.position.y=0.01;world.add(m)}
+  const grid=[],g5=v=>Math.round(v/5)*5;for(let lo=g5(lon0-45);lo<=lon0+45;lo+=5){const a=[];for(let la=g5(lat0-35);la<=lat0+35;la+=0.5)a.push(lo,la);grid.push(a)}for(let la=g5(lat0-35);la<=lat0+35;la+=5){const a=[];for(let lo=g5(lon0-45);lo<=lon0+45;lo+=0.5)a.push(lo,la);grid.push(a)}
+  world.add(lineSegsFrom(grid,'#1f4d61',0.02,0.7));
+  world.add(lineSegsFrom(GEO.l,'#7cc4ea',0.03,0.9));
+  world.add(lineSegsFrom(GEO.c,'#9fd6f2',0.03,0.9));
+  world.add(lineSegsFrom(GEO.s,'#5fb3c9',0.04,0.75));
+  world.add(lineSegsFrom(GEO.n,'#9ff0ff',0.05,1));
+  // planned route on the ground
+  const rp=gc(a,b,200).map(p=>X(p[0],p[1]).setY(0.08));
+  routeLine=new THREE.Line(new THREE.BufferGeometry().setFromPoints(rp),new THREE.LineDashedMaterial({color:'#ffffff',dashSize:10,gapSize:6}));routeLine.computeLineDistances();world.add(routeLine);
+  // cities
+  const dotGeo=new THREE.CylinderGeometry(1,1,0.4,12),dotMat=new THREE.MeshBasicMaterial({color:'#ffcf6b'});
+  for(const c of CITIES){const p=X(c[1],c[2]);const d=new THREE.Mesh(dotGeo,dotMat);d.position.copy(p);d.scale.set(1.6,1,1.6);world.add(d);addLabel(c[0],p.setY(0.5),'')}
+  for(const w of WATER)addLabel(w[0],X(w[1],w[2]).setY(0.2),'',true);
+  // airport beacons
+  apBeacons=[];
+  for(const k of [from,to]){const p=X(AP[k][1],AP[k][2]);const g=new THREE.Group();g.position.copy(p);
+    const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,14,16,1,true),new THREE.MeshBasicMaterial({color:'#ff3d9a',transparent:true,opacity:0.55,side:THREE.DoubleSide,depthWrite:false}));beam.position.y=7;g.add(beam);
+    const pad=new THREE.Mesh(new THREE.CylinderGeometry(3,3,0.3,24),new THREE.MeshBasicMaterial({color:'#ff3d9a'}));g.add(pad);
+    world.add(g);apBeacons.push(g);addLabel(k+' · '+AP[k][0],p.clone().setY(15),'ap')}
+  // clouds along the route
+  const N=700,inst=new THREE.InstancedMesh(cloudGeo,cloudMat,N),m=new THREE.Matrix4(),q=new THREE.Quaternion(),s=new THREE.Vector3();let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+  const along=gc(a,b,N);
+  for(let i=0;i<N;i++){const c=X(along[i][0],along[i][1]);const off=(rnd()-.5)*700,ang=rad(brg(a,b)+90);
+    const pos=new THREE.Vector3(c.x+Math.sin(ang)*off+(rnd()-.5)*60,2+rnd()*4,c.z-Math.cos(ang)*off+(rnd()-.5)*60);
+    const sz=1.2+rnd()*3.5;s.set(sz*(1.4+rnd()),sz*0.55,sz*(1+rnd()));q.setFromEuler(new THREE.Euler(0,rnd()*6,0));m.compose(pos,q,s);inst.setMatrixAt(i,m)}
+  world.add(inst);
+  // trail
+  trailTop=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:'#ff6fb5'}));
+  trailCurtain=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({color:'#ff3d9a',transparent:true,opacity:0.09,side:THREE.DoubleSide,depthWrite:false}));
+  world.add(trailTop,trailCurtain);
+  updTrail();render();
+  if(planeTarget){planeTarget.copy(planePos())}
+  setMode(mode,true);
+}
+function addLabel(text,pos,cls,water){const el=document.createElement('div');el.textContent=text;if(cls)el.className=cls;if(water){el.style.color='#9fd6f2';el.style.fontStyle='italic'}$('labels').appendChild(el);labels.push({el,pos,ap:cls==='ap'})}
+const altKm=a=>a==null||isNaN(a)?10.7:Math.max(0.05,a/1000);
+updTrail=function(){
+  if(!trailTop)return;
+  const pts=trail.map(t=>X(t[0],t[1]).setY(altKm(t[2])));
+  trailTop.geometry.dispose();trailTop.geometry=new THREE.BufferGeometry().setFromPoints(pts);
+  const pos=[];for(let i=0;i+1<pts.length;i++){const p=pts[i],q=pts[i+1];pos.push(p.x,0,p.z,p.x,p.y,p.z,q.x,q.y,q.z,p.x,0,p.z,q.x,q.y,q.z,q.x,0,q.z)}
+  trailCurtain.geometry.dispose();const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));trailCurtain.geometry=g;
+}
+
+/* ---------- the airliner ---------- */
+function buildPlane(){
+  const P=new THREE.Group();
+  const white=new THREE.MeshStandardMaterial({color:'#f4f6f8',metalness:0.25,roughness:0.35});
+  const grey=new THREE.MeshStandardMaterial({color:'#aab4bc',metalness:0.6,roughness:0.35,side:THREE.DoubleSide});
+  const belly=new THREE.MeshStandardMaterial({color:'#c9d0d6',metalness:0.3,roughness:0.4});
+  const pink=new THREE.MeshStandardMaterial({color:'#e8237f',metalness:0.2,roughness:0.4,side:THREE.DoubleSide});
+  const dark=new THREE.MeshStandardMaterial({color:'#121a22',metalness:0.5,roughness:0.2});
+  // fuselage (lathe profile: radius along length, nose at z=-0.5)
+  const prof=[[0,0],[0.018,0.006],[0.034,0.02],[0.048,0.045],[0.057,0.08],[0.062,0.12],[0.062,0.7],[0.058,0.78],[0.048,0.86],[0.034,0.93],[0.02,0.98],[0.008,1]].map(([r,y])=>new THREE.Vector2(r,y));
+  const fg=new THREE.LatheGeometry(prof,40);fg.rotateX(Math.PI/2);fg.translate(0,0,-0.5);
+  const fus=new THREE.Mesh(fg,white);fus.scale.y=1.08;P.add(fus);
+  // cheat line + windows
+  for(const sx of [1,-1]){
+    const stripe=new THREE.Mesh(new THREE.BoxGeometry(0.002,0.012,0.6),pink);stripe.position.set(sx*0.0625,-0.005,-0.06);P.add(stripe);
+    const win=new THREE.Mesh(new THREE.BoxGeometry(0.002,0.008,0.5),dark);win.position.set(sx*0.0615,0.022,-0.08);P.add(win);
+  }
+  const cockpit=new THREE.Mesh(new THREE.SphereGeometry(0.03,16,8,0,Math.PI*2,0,Math.PI/2.4),dark);cockpit.scale.set(1.3,0.6,1.2);cockpit.position.set(0,0.03,-0.43);cockpit.rotation.x=-0.5;P.add(cockpit);
+  // wings
+  const ws=new THREE.Shape();ws.moveTo(0,-0.08);ws.lineTo(0.52,0.14);ws.lineTo(0.52,0.2);ws.lineTo(0,0.12);ws.closePath();
+  const wg=new THREE.ExtrudeGeometry(ws,{depth:0.014,bevelEnabled:true,bevelSize:0.004,bevelThickness:0.004,bevelSegments:2});wg.rotateX(Math.PI/2);
+  for(const sx of [1,-1]){const w=new THREE.Mesh(wg,grey);w.scale.x=sx;w.position.set(0,-0.03,0.0);w.rotation.z=sx*0.07;P.add(w);
+    const wl=new THREE.Mesh(new THREE.BoxGeometry(0.006,0.06,0.05),pink);wl.position.set(sx*0.52,0.0,0.18);wl.rotation.x=-0.3;P.add(wl);
+    // engine
+    const eng=new THREE.Group();const nac=new THREE.Mesh(new THREE.CylinderGeometry(0.034,0.028,0.15,24,1,true),belly);nac.rotation.x=Math.PI/2;eng.add(nac);
+    const lip=new THREE.Mesh(new THREE.TorusGeometry(0.033,0.005,8,24),grey);lip.position.z=-0.075;eng.add(lip);
+    const fan=new THREE.Mesh(new THREE.CircleGeometry(0.031,24),dark);fan.position.z=-0.07;fan.rotation.y=Math.PI;eng.add(fan);
+    const cone=new THREE.Mesh(new THREE.ConeGeometry(0.012,0.03,16),grey);cone.rotation.x=-Math.PI/2;cone.position.z=-0.074;eng.add(cone);
+    const ex=new THREE.Mesh(new THREE.ConeGeometry(0.02,0.04,16),grey);ex.rotation.x=Math.PI/2;ex.position.z=0.09;eng.add(ex);
+    const pyl=new THREE.Mesh(new THREE.BoxGeometry(0.006,0.03,0.09),grey);pyl.position.set(0,0.03,0.01);eng.add(pyl);
+    eng.position.set(sx*0.17,-0.075,-0.05);P.add(eng);
+    // nav lights
+    const nl=new THREE.Mesh(new THREE.SphereGeometry(0.008,8,6),new THREE.MeshBasicMaterial({color:sx>0?'#2dff6a':'#ff2a2a'}));nl.position.set(sx*0.52,-0.03,0.15);P.add(nl);
+  }
+  // horizontal stabilizer
+  const hs=new THREE.Shape();hs.moveTo(0,0.33);hs.lineTo(0.19,0.44);hs.lineTo(0.19,0.48);hs.lineTo(0,0.45);hs.closePath();
+  const hg=new THREE.ExtrudeGeometry(hs,{depth:0.008,bevelEnabled:false});hg.rotateX(Math.PI/2);
+  for(const sx of [1,-1]){const h=new THREE.Mesh(hg,grey);h.scale.x=sx;h.position.y=0.01;h.rotation.z=sx*0.1;P.add(h)}
+  // vertical fin (livery)
+  const vs=new THREE.Shape();vs.moveTo(0.28,0.03);vs.lineTo(0.43,0.21);vs.lineTo(0.49,0.21);vs.lineTo(0.49,0.03);vs.closePath();
+  const vg=new THREE.ExtrudeGeometry(vs,{depth:0.008,bevelEnabled:true,bevelSize:0.002,bevelThickness:0.002,bevelSegments:1});vg.rotateY(-Math.PI/2);vg.translate(0.004,0,0);
+  P.add(new THREE.Mesh(vg,pink));
+  // strobe + beacon
+  const strobe=new THREE.Mesh(new THREE.SphereGeometry(0.01,8,6),new THREE.MeshBasicMaterial({color:'#ffffff'}));strobe.position.set(0,0.01,0.5);P.add(strobe);
+  const beacon=new THREE.Mesh(new THREE.SphereGeometry(0.008,8,6),new THREE.MeshBasicMaterial({color:'#ff2020'}));beacon.position.set(0,0.07,-0.1);P.add(beacon);
+  P.userData={strobe,beacon};
+  return P;
+}
+const plane=buildPlane();scene.add(plane);
+// soft shadow on the ground
+const shTex=(()=>{const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');const g=x.createRadialGradient(64,64,4,64,64,64);g.addColorStop(0,'rgba(0,0,0,.5)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,128,128);return new THREE.CanvasTexture(c)})();
+const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:shTex,transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;scene.add(shadow);
+
+const planePos=()=>last?X(last.pt[0],last.pt[1]).setY(altKm(last.alt)):X(...ends()[0]).setY(altKm(null));
+let planeTarget=null,mode='chase',S=1,yaw=0;
+
+function setMode(m,instant){
+  mode=m;for(const [id,k] of [['mChase','chase'],['mTop','top'],['mRoute','route']])$(id).classList.toggle('on',k===m);
+  const p=plane.position,h=rad(hdgOf());
+  if(m==='chase'){userTouched=false;const hh=h-0.45;controls.target.copy(p);camera.position.set(p.x-Math.sin(hh)*1.7,p.y+0.5,p.z+Math.cos(hh)*1.7)}
+  if(m==='top'){userTouched=false;controls.target.copy(p);camera.position.set(p.x-Math.sin(h)*20,p.y+160,p.z+Math.cos(h)*20)}
+  if(m==='route'){const [a,b]=ends(),A=X(...a),B=X(...b),mid=A.clone().add(B).multiplyScalar(0.5),L=A.distanceTo(B);controls.target.copy(mid);const f=Math.max(1,1.5/camera.aspect);camera.position.set(mid.x,L*0.42*f,mid.z+L*0.5*f)}
+  controls.update();
+}
+$('mChase').onclick=()=>setMode('chase');$('mTop').onclick=()=>setMode('top');$('mRoute').onclick=()=>setMode('route');
+controls.addEventListener('start',()=>{if(mode==='route')return;userTouched=true});
+let userTouched=false;
+
+function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;if(!w)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+const ro=new ResizeObserver(resize);ro.observe(canvas);
+
+rebuildWorld();
+plane.position.copy(planePos());planeTarget=planePos();yaw=-rad(hdgOf());
+setMode(last?'chase':'route');
+
+const v=new THREE.Vector3(),clock=new THREE.Clock();
+function frame(){
+  const dt=Math.min(clock.getDelta(),0.1),t=clock.elapsedTime;
+  // glide toward the latest GPS position
+  planeTarget=planePos();
+  const before=plane.position.clone();
+  plane.position.lerp(planeTarget,1-Math.exp(-dt*2));
+  let ty=-rad(hdgOf()),dy=((ty-yaw+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;yaw+=dy*(1-Math.exp(-dt*2));
+  plane.rotation.set(0,0,0);plane.rotateY(yaw);plane.rotateZ(-dy*0.6);plane.rotateX(Math.sin(t*0.6)*0.01);
+  plane.position.y+=Math.sin(t*0.8)*0.002*S;
+  // camera follows the plane (keeps your chosen angle)
+  if(mode!=='route'){const d=plane.position.clone().sub(before);camera.position.add(d);controls.target.add(d);
+    if(mode==='chase'&&!userTouched){const h=-yaw-0.45,want=new THREE.Vector3(plane.position.x-Math.sin(h)*camDist(),0,plane.position.z+Math.cos(h)*camDist());camera.position.x+=(want.x-camera.position.x)*(1-Math.exp(-dt*1.5));camera.position.z+=(want.z-camera.position.z)*(1-Math.exp(-dt*1.5))}}
+  controls.update();
+  // plane grows when zoomed out so it stays visible
+  const cd=camera.position.distanceTo(plane.position);S=THREE.MathUtils.clamp(cd/2.2,0.35,140);plane.scale.setScalar(S);
+  if(S>1.2)plane.position.y=Math.max(plane.position.y,S*0.4);
+  shadow.position.set(plane.position.x,0.06,plane.position.z);shadow.scale.setScalar(S*1.1);shadow.material.opacity=THREE.MathUtils.clamp(1-plane.position.y/40,0.15,0.8);
+  plane.userData.strobe.visible=(t%1.2)<0.08;plane.userData.beacon.visible=(t%1)<0.5;
+  for(const b of apBeacons)b.scale.setScalar(THREE.MathUtils.clamp(cd/25,1,40));
+  // fog and sky scale with zoom
+  scene.fog.near=cd*4;scene.fog.far=cd*60+400;sky.position.copy(camera.position);
+  renderer.render(scene,camera);
+  drawLabels(cd);
+  requestAnimationFrame(frame);
+}
+const camDist=()=>Math.hypot(camera.position.x-controls.target.x,camera.position.z-controls.target.z);
+function drawLabels(cd){
+  const w=canvas.clientWidth,h=canvas.clientHeight,maxD=cd*45+300,boxes=[];
+  for(const L of labels)L.d=L.ap?-1:L.pos.distanceTo(plane.position);
+  labels.sort((a,b)=>a.d-b.d);
+  for(const L of labels){
+    v.copy(L.pos);const dc=v.distanceTo(camera.position);
+    if(!L.ap){v.y=L.pos.y*Math.max(1,cd/10)}
+    v.project(camera);
+    const ok=v.z<1&&v.x>-1.1&&v.x<1.1&&v.y>-1.1&&v.y<1.1&&(L.ap||dc<maxD);
+    if(!ok){if(L.el.style.display!=='none')L.el.style.display='none';continue}
+    const sx=(v.x+1)/2*w,sy=(1-v.y)/2*h,bw=L.el.textContent.length*6.6+6,bx=[sx-bw/2,sy-24,bw,16];
+    if(boxes.some(o=>bx[0]<o[0]+o[2]&&o[0]<bx[0]+bx[2]&&bx[1]<o[1]+o[3]&&o[1]<bx[1]+bx[3])){if(L.el.style.display!=='none')L.el.style.display='none';continue}
+    boxes.push(bx);
+    L.el.style.display='';L.el.style.opacity=L.ap?1:Math.min(1,(maxD-dc)/(maxD*0.4));
+    L.el.style.transform=`translate(${(v.x+1)/2*w}px,${(1-v.y)/2*h}px) translate(-50%,-140%)`;
+  }
+}
+requestAnimationFrame(frame);
+window.__ft={setMode,get mode(){return mode}};
+}
 render();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
-}
 </script>
 </body>
 </html>
