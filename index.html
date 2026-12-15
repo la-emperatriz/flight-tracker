@@ -176,7 +176,7 @@ const FOGC=new THREE.Color('#2e5a74');
 scene.fog=new THREE.Fog(FOGC,50,3000);
 const camera=new THREE.PerspectiveCamera(55,1,0.005,60000);
 const controls=new OrbitControls(camera,canvas);
-controls.enableDamping=true;controls.dampingFactor=0.08;controls.maxPolarAngle=Math.PI*0.495;controls.minDistance=0.12;controls.maxDistance=9000;controls.screenSpacePanning=false;
+controls.enableDamping=true;controls.dampingFactor=0.08;controls.maxPolarAngle=Math.PI*0.495;controls.minDistance=0.12;controls.maxDistance=6000;controls.screenSpacePanning=false;
 
 // sky dome
 const sky=new THREE.Mesh(new THREE.SphereGeometry(50000,32,16),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
@@ -206,7 +206,7 @@ rebuildWorld=function(){
   world.clear();labels.forEach(l=>l.el.remove());labels=[];
   const [a,b]=ends();lat0=(a[0]+b[0])/2;lon0=(a[1]+b[1])/2;kx=Math.cos(rad(lat0));
   // ground
-  const ground=new THREE.Mesh(new THREE.PlaneGeometry(14000,14000),new THREE.MeshBasicMaterial({color:'#12303f'}));
+  const ground=new THREE.Mesh(new THREE.PlaneGeometry(60000,60000),new THREE.MeshBasicMaterial({color:'#12303f'}));
   ground.rotation.x=-Math.PI/2;ground.position.y=-0.05;world.add(ground);
   // lakes
   const lakeMat=new THREE.MeshBasicMaterial({color:'#0d4a75'});
@@ -310,7 +310,7 @@ const shTex=(()=>{const c=document.createElement('canvas');c.width=c.height=128;
 const shadow=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:shTex,transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;scene.add(shadow);
 
 const planePos=()=>last?X(last.pt[0],last.pt[1]).setY(altKm(last.alt)):X(...ends()[0]).setY(altKm(null));
-let planeTarget=null,mode='chase',S=1,yaw=0;
+let planeTarget=null,mode='chase',S=1,yaw=0;const truePos=new THREE.Vector3();
 
 function setMode(m,instant){
   mode=m;for(const [id,k] of [['mChase','chase'],['mTop','top'],['mRoute','route']])$(id).classList.toggle('on',k===m);
@@ -328,7 +328,7 @@ function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;if(!w)return;
 const ro=new ResizeObserver(resize);ro.observe(canvas);
 
 rebuildWorld();
-plane.position.copy(planePos());planeTarget=planePos();yaw=-rad(hdgOf());
+plane.position.copy(planePos());truePos.copy(plane.position);planeTarget=planePos();yaw=-rad(hdgOf());
 setMode(last?'chase':'route');
 
 const v=new THREE.Vector3(),clock=new THREE.Clock();
@@ -336,18 +336,18 @@ function frame(){
   const dt=Math.min(clock.getDelta(),0.1),t=clock.elapsedTime;
   // glide toward the latest GPS position
   planeTarget=planePos();
-  const before=plane.position.clone();
-  plane.position.lerp(planeTarget,1-Math.exp(-dt*2));
+  truePos.lerp(planeTarget,1-Math.exp(-dt*2));
+  const shown=truePos.clone();shown.y=Math.max(truePos.y,S>1.2?S*0.4:0)+Math.sin(t*0.8)*0.002*S;
+  const d=shown.clone().sub(plane.position);plane.position.copy(shown);
   let ty=-rad(hdgOf()),dy=((ty-yaw+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;yaw+=dy*(1-Math.exp(-dt*2));
   plane.rotation.set(0,0,0);plane.rotateY(yaw);plane.rotateZ(-dy*0.6);plane.rotateX(Math.sin(t*0.6)*0.01);
-  plane.position.y+=Math.sin(t*0.8)*0.002*S;
   // camera follows the plane (keeps your chosen angle)
-  if(mode!=='route'){const d=plane.position.clone().sub(before);camera.position.add(d);controls.target.add(d);
+  if(mode!=='route'){camera.position.add(d);controls.target.add(d);
     if(mode==='chase'&&!userTouched){const h=-yaw-0.45,want=new THREE.Vector3(plane.position.x-Math.sin(h)*camDist(),0,plane.position.z+Math.cos(h)*camDist());camera.position.x+=(want.x-camera.position.x)*(1-Math.exp(-dt*1.5));camera.position.z+=(want.z-camera.position.z)*(1-Math.exp(-dt*1.5))}}
   controls.update();
   // plane grows when zoomed out so it stays visible
-  const cd=camera.position.distanceTo(plane.position);S=THREE.MathUtils.clamp(cd/2.2,0.35,140);plane.scale.setScalar(S);
-  if(S>1.2)plane.position.y=Math.max(plane.position.y,S*0.4);
+  const cd=camera.position.distanceTo(plane.position);S=THREE.MathUtils.clamp(cd/2.2,0.35,260);plane.scale.setScalar(S);
+  if(camera.position.y<0.3)camera.position.y=0.3;
   shadow.position.set(plane.position.x,0.06,plane.position.z);shadow.scale.setScalar(S*1.1);shadow.material.opacity=THREE.MathUtils.clamp(1-plane.position.y/40,0.15,0.8);
   plane.userData.strobe.visible=(t%1.2)<0.08;plane.userData.beacon.visible=(t%1)<0.5;
   for(const b of apBeacons)b.scale.setScalar(THREE.MathUtils.clamp(cd/25,1,40));
@@ -376,7 +376,7 @@ function drawLabels(cd){
   }
 }
 requestAnimationFrame(frame);
-window.__ft={setMode,get mode(){return mode}};
+window.__ft={setMode,get mode(){return mode},get cam(){return camera},get pl(){return plane}};
 }
 render();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
