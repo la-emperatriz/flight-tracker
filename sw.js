@@ -1,4 +1,4 @@
-const APP='ft-app-v4';
+const APP='ft-app-v5';
 const F=['./','index.html','manifest.json','icon.svg','icon.png','geo.js','lib/three.module.min.js','lib/OrbitControls.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(APP).then(c=>c.addAll(F)));self.skipWaiting()});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==APP).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

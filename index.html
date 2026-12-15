@@ -36,6 +36,18 @@ button.on,button.go{background:var(--acc);border-color:var(--acc);color:#fff;fon
 .bar{height:10px;background:#1a3546;border-radius:5px;margin:4px 16px 12px;overflow:hidden}
 .bar i{display:block;height:100%;width:0;background:var(--acc)}
 .row{display:flex;justify-content:space-between;padding:12px 16px 0;color:var(--dim);font-size:14px}
+#fl{padding:4px 16px 12px;border-top:1px solid var(--line)}
+#fl h2{font-size:17px;margin:10px 0 8px}
+.flrow{display:flex;flex-wrap:wrap;gap:8px}
+.flrow input{flex:1 1 160px;font:inherit;font-size:16px;color:var(--ink);background:#0f2533;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px}
+#flmsg{color:var(--dim);font-size:14px;margin:8px 0}
+#cands button{display:block;width:100%;text-align:left;margin:6px 0;padding:8px 12px;line-height:1.35}
+#cands button small{display:block;color:var(--dim);font-size:13px}
+#cands button.best{border-color:var(--acc)}
+#trk{background:#0f2533;border:1px solid var(--acc);border-radius:12px;padding:10px 12px;margin-top:6px}
+.trkhead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.trkhead b{font-size:20px}
+#tInfo{color:var(--dim);font-size:14px;margin-top:4px}
 footer{padding:16px;color:var(--dim);font-size:13px}
 footer button{margin:4px 6px 0 0}
 </style>
@@ -61,6 +73,20 @@ footer button{margin:4px 6px 0 0}
   </div>
 </div>
 <div id="status">Tap “Start GPS” below. Sit by a window if you can — GPS works in airplane mode.</div>
+<section id="fl">
+  <h2>Your flight</h2>
+  <div class="flrow">
+    <button id="find" class="go">Find my flight</button>
+    <input id="fno" placeholder="or flight no., e.g. AC1234" autocomplete="off" autocapitalize="characters" aria-label="Flight number">
+    <button id="look">Look up</button>
+  </div>
+  <p id="flmsg">Needs the plane's wifi. Uses your GPS position to spot your aircraft in live public ADS-B data.</p>
+  <div id="cands"></div>
+  <div id="trk" hidden>
+    <div class="trkhead"><b id="tCs"></b><button id="tStop">Stop</button></div>
+    <div id="tInfo"></div>
+  </div>
+</section>
 <div class="row"><span id="lblFrom"></span><span id="pct">0%</span><span id="lblTo"></span></div>
 <div class="bar"><i id="prog"></i></div>
 <div class="grid">
@@ -107,7 +133,10 @@ const hdgOf=()=>last&&last.hdg!=null&&!isNaN(last.hdg)?last.hdg:brg(last?last.pt
 // Landing estimate: cruise at current speed until ~200 km out, then a typical descent/approach (~200 km in ~30 min incl. maneuvering).
 function hoursToLand(rem,kmh){const D=200;if(rem>D)return (rem-D)/kmh+0.5;return rem/D*0.5}
 
-for(const s of [$('from'),$('to')])s.innerHTML=Object.keys(AP).map(k=>`<option value="${k}">${k} · ${AP[k][0]}</option>`).join('');
+Object.assign(AP,store.get('ft_ap',{}));
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fillSelects(){for(const s of [$('from'),$('to')])s.innerHTML=Object.keys(AP).map(k=>`<option value="${esc(k)}">${esc(k)} · ${esc(AP[k][0])}</option>`).join('');$('from').value=from;$('to').value=to}
+if(!AP[from])from='LAS';if(!AP[to])to='YYZ';fillSelects();
 $('from').value=from;$('to').value=to;
 $('from').onchange=e=>{from=e.target.value;store.set('ft_from',from);rebuildWorld()};
 $('to').onchange=e=>{to=e.target.value;store.set('ft_to',to);rebuildWorld()};
@@ -128,20 +157,97 @@ $('start').onclick=()=>{
   },{enableHighAccuracy:true,maximumAge:0,timeout:120000});
   $('start').textContent='GPS on';
 };
-function onFix(p){
-  const c=p.coords,t=p.timestamp,pt=[c.latitude,c.longitude];
-  let spd=c.speed;
+let lastGps=0;
+function onFix(p){const c=p.coords;lastGps=Date.now();applyPos([c.latitude,c.longitude],p.timestamp,c.speed,c.heading,c.altitude,c.accuracy,'gps')}
+function applyPos(pt,t,spd,hdg,alt,acc,src){
+  const c={altitude:alt};
   if((spd==null||isNaN(spd))&&last&&last.t){const dt=(t-last.t)/3600000;if(dt>3/3600){const v=dist(last.pt,pt)/dt/3.6;spd=v<350?(last.spd!=null&&!isNaN(last.spd)?last.spd*0.6+v*0.4:v):last.spd}else spd=last.spd}
-  let hdg=c.heading;
   if((hdg==null||isNaN(hdg))&&last&&dist(last.pt,pt)>0.2)hdg=brg(last.pt,pt);
   if((hdg==null||isNaN(hdg))&&last)hdg=last.hdg;
-  last={pt,t,spd,hdg,alt:c.altitude,acc:c.accuracy};
+  last={pt,t,spd,hdg,alt,acc,src};
   const lt=trail[trail.length-1];
   if(!lt||dist([lt[0],lt[1]],pt)>1){trail.push([+pt[0].toFixed(4),+pt[1].toFixed(4),c.altitude==null?null:Math.round(c.altitude)]);if(trail.length>3000)trail.shift();store.set('ft_trail',trail)}
   store.set('ft_last',last);
   render();updTrail();
 }
-setInterval(()=>{if(last&&watchId!=null)$('status').textContent=`GPS fix ${Math.round((Date.now()-last.t)/1000)}s ago · accuracy ±${Math.round(last.acc||0)} m`},1000);
+setInterval(()=>{if(!last)return;if(last.src==='adsb')$('status').textContent=`Using live ADS-B from your aircraft · ${Math.round((Date.now()-last.t)/1000)}s old`+(watchId!=null?' (no GPS fix right now)':'');else if(watchId!=null)$('status').textContent=`GPS fix ${Math.round((Date.now()-last.t)/1000)}s ago · accuracy ±${Math.round(last.acc||0)} m`},1000);
+
+/* ---------- live flight lookup (public ADS-B: adsb.lol, airplanes.live) ---------- */
+const PROV=['https://api.adsb.lol/v2','https://api.airplanes.live/v2'];
+const AIRL={ACA:['AC','Air Canada'],ROU:['RV','Air Canada Rouge'],JZA:['QK','Air Canada Jazz'],WJA:['WS','WestJet'],WSW:['WO','Swoop'],FLE:['F8','Flair'],POE:['PD','Porter'],TSC:['TS','Air Transat'],SWG:['WG','Sunwing'],SWA:['WN','Southwest'],DAL:['DL','Delta'],UAL:['UA','United'],AAL:['AA','American'],ASA:['AS','Alaska'],JBU:['B6','JetBlue'],NKS:['NK','Spirit'],FFT:['F9','Frontier'],AAY:['G4','Allegiant'],SCX:['SY','Sun Country'],SKW:['OO','SkyWest'],ENY:['MQ','Envoy'],RPA:['YX','Republic'],FDX:['FX','FedEx'],UPS:['5X','UPS'],HAL:['HA','Hawaiian'],VXP:['XP','Avelo'],MXY:['MX','Breeze']};
+const IATA2ICAO=Object.fromEntries(Object.entries(AIRL).map(([k,v])=>[v[0],k]));
+const flightName=cs=>{cs=(cs||'').trim();const m=cs.match(/^([A-Z]{3})(\d+[A-Z]?)$/);return m&&AIRL[m[1]]?AIRL[m[1]][1]+' '+AIRL[m[1]][0]+' '+m[2]:cs||'Unknown callsign'};
+async function api(path){
+  let lastErr;
+  for(const base of PROV){try{const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),9000);const r=await fetch(base+path,{signal:ctl.signal});clearTimeout(tm);if(r.ok)return await r.json();lastErr=new Error('HTTP '+r.status)}catch(e){lastErr=e}}
+  throw lastErr||new Error('failed');
+}
+const ftOf=a=>a.alt_geom??(typeof a.alt_baro==='number'?a.alt_baro:null);
+function angDiff(a,b){return Math.abs(((a-b)%360+540)%360-180)}
+function score(a){
+  if(!last||a.lat==null)return 999;
+  let s=dist(last.pt,[a.lat,a.lon]);
+  const af=ftOf(a);if(af!=null&&last.alt!=null)s+=Math.abs(af-last.alt*3.28084)/250;
+  if(a.track!=null&&last.hdg!=null&&!isNaN(last.hdg))s+=angDiff(a.track,last.hdg)/8;
+  if(a.alt_baro==='ground')s+=200;
+  return s;
+}
+function showCands(list,label){
+  $('cands').innerHTML='';
+  if(!list.length){$('flmsg').textContent=label||'No aircraft found.';return}
+  $('flmsg').textContent=label;
+  list.slice(0,4).forEach((a,i)=>{
+    const b=document.createElement('button');if(i===0)b.className='best';
+    const t=document.createElement('span');t.textContent=(i===0?'Most likely: ':'')+flightName(a.flight);b.appendChild(t);
+    const sm=document.createElement('small');const af=ftOf(a);
+    sm.textContent=[a.t,a.r,last&&a.lat!=null?fmtD(dist(last.pt,[a.lat,a.lon]))+' away':'',af!=null?Math.round(af).toLocaleString()+' ft':'',a.gs!=null?Math.round(a.gs)+' kt':''].filter(Boolean).join(' · ');
+    b.appendChild(sm);b.onclick=()=>track(a);$('cands').appendChild(b);
+  });
+}
+$('find').onclick=async()=>{
+  if(!last||Date.now()-last.t>15*60000){$('flmsg').textContent='Start GPS first (button below the stats) and wait for a fix, or type your flight number.';return}
+  $('flmsg').textContent='Scanning the sky around you…';$('cands').innerHTML='';
+  try{
+    let j=await api(`/point/${last.pt[0].toFixed(4)}/${last.pt[1].toFixed(4)}/25`),ac=(j.ac||[]).filter(a=>a.lat!=null);
+    if(ac.length<1){j=await api(`/point/${last.pt[0].toFixed(4)}/${last.pt[1].toFixed(4)}/100`);ac=(j.ac||[]).filter(a=>a.lat!=null)}
+    ac.sort((a,b)=>score(a)-score(b));
+    showCands(ac,ac.length?`${ac.length} aircraft nearby. Tap yours:`:'No aircraft are being received near you right now. Try again in a few minutes, or type your flight number.');
+  }catch(e){$('flmsg').textContent='Could not reach the flight-data service ('+e.message+'). Check the plane wifi is connected; some airline wifi blocks these sites until you buy a plan.'}
+};
+$('look').onclick=async()=>{
+  let q=$('fno').value.toUpperCase().replace(/\s+/g,'');if(!q){$('flmsg').textContent='Type a flight number first.';return}
+  const m=q.match(/^([A-Z0-9]{2})(\d+[A-Z]?)$/);if(m&&IATA2ICAO[m[1]])q=IATA2ICAO[m[1]]+m[2];
+  $('flmsg').textContent='Looking up '+q+'…';$('cands').innerHTML='';
+  try{const j=await api('/callsign/'+encodeURIComponent(q));const ac=(j.ac||[]);ac.sort((a,b)=>score(a)-score(b));
+    showCands(ac,ac.length?'Found it. Tap to track:':`${q} isn't being received right now. Check the number, or use Find my flight.`)}
+  catch(e){$('flmsg').textContent='Could not reach the flight-data service ('+e.message+').'}
+};
+let trkHex=store.get('ft_hex',null),trkTimer=null,trkRoute=false,routeTxt='';
+function track(a){trkHex=a.hex;store.set('ft_hex',trkHex);$('cands').innerHTML='';$('flmsg').textContent='';trkRoute=false;onAdsb(a);startPoll()}
+$('tStop').onclick=()=>{trkHex=null;store.set('ft_hex',null);clearInterval(trkTimer);$('trk').hidden=true};
+function startPoll(){clearInterval(trkTimer);poll();trkTimer=setInterval(poll,15000)}
+async function poll(){if(!trkHex)return;try{const j=await api('/hex/'+trkHex);const a=(j.ac||[])[0];if(a)onAdsb(a);else $('tInfo').textContent='Aircraft not being received right now; will keep trying.'}catch(e){$('tInfo').textContent='Lost connection to flight data; will keep trying.'}}
+function onAdsb(a){
+  $('trk').hidden=false;$('tCs').textContent=flightName(a.flight)+routeTxt;
+  const af=ftOf(a),age=(a.seen_pos??a.seen??0);
+  $('tInfo').textContent=[a.t&&('Aircraft '+a.t),a.r,typeof a.alt_baro==='number'?Math.round(a.alt_baro).toLocaleString()+' ft (pressure alt)':'',a.gs!=null?Math.round(a.gs)+' kt ground speed':'',a.ias?Math.round(a.ias)+' kt airspeed':'',a.oat!=null?'outside air '+a.oat+'°C':'','updated '+Math.round(age)+'s ago'].filter(Boolean).join(' · ');
+  // Use ADS-B position when phone GPS has no fresh fix
+  if(a.lat!=null&&Date.now()-lastGps>45000){applyPos([a.lat,a.lon],Date.now()-age*1000,a.gs!=null?a.gs*0.514444:null,a.track??null,af!=null?af*0.3048:null,null,'adsb')}
+  if(!trkRoute&&a.flight&&a.lat!=null){trkRoute=true;fetchRoute(a)}
+}
+async function fetchRoute(a){
+  try{const r=await fetch('https://api.adsb.lol/api/0/routeset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({planes:[{callsign:a.flight.trim(),lat:a.lat,lng:a.lon}]})});
+    if(!r.ok)return;const j=await r.json();const rt=Array.isArray(j)?j[0]:null;const aps=rt&&rt._airports;
+    if(!aps||aps.length<2||rt.plausible===false||rt.plausible===0)return;
+    const o=aps[0],d=aps[aps.length-1],key=x=>(x.iata||x.icao||'').toUpperCase();
+    const custom=store.get('ft_ap',{});
+    for(const x of [o,d]){const k=key(x);if(k&&!AP[k]&&isFinite(x.lat)&&isFinite(x.lon)){AP[k]=[String(x.location||x.name||k),+x.lat,+x.lon];custom[k]=AP[k]}}
+    store.set('ft_ap',custom);
+    if(AP[key(o)]&&AP[key(d)]){from=key(o);to=key(d);store.set('ft_from',from);store.set('ft_to',to);fillSelects();rebuildWorld();
+      routeTxt=' · '+from+' → '+to;$('tCs').textContent=flightName(a.flight)+routeTxt}
+  }catch(e){}
+}
+if(trkHex)startPoll();
 
 function render(){
   const [a,b]=ends(),total=dist(a,b);
